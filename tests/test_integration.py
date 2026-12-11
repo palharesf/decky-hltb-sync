@@ -143,6 +143,33 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seconds(self.client.remote), 100 * 3600 + 20)
         self.assertEqual(self.client.writes, 1)
 
+    async def test_short_steam_total_prepares_saved_time_for_close_popup(self):
+        app = await self.steam_unmapped()
+        with self.store.db:
+            self.store.db.execute('UPDATE sessions SET elapsed=3300 WHERE app=?', (app['id'],))
+        self.assertEqual(await self.service.resolve_match({**app, 'minutes': 54}), {'state': 'attention'})
+        operation = self.store.operations()[0]
+        self.assertEqual(operation['state'], 'prepared')
+        self.assertEqual(self.service.operation_view(operation)['after'], 3300)
+        self.assertEqual(self.client.writes, 0)
+        self.assertTrue(await self.service.send(operation['id'], True))
+        self.assertEqual(seconds(self.client.remote), 3300)
+        self.assertEqual(self.client.writes, 1)
+
+    async def test_close_resolves_new_playing_record_without_manual_library_refresh(self):
+        app = await self.steam_unmapped()
+        await self.service.refresh_library()
+        self.assertEqual(self.service.match_requests()[0]['candidates'], [])
+        self.client.exists = True
+        self.client.remote['title'] = app['name']
+        self.client.remote['platform'] = 'PC'
+        self.client.remote['general']['progress'] = {'hours': 0, 'minutes': 0, 'seconds': 0}
+        self.assertEqual(await self.service.resolve_match({**app, 'minutes': 0}), {'state': 'linked'})
+        self.assertEqual(seconds(self.client.remote), 20)
+        self.assertEqual(self.client.writes, 1)
+        self.assertEqual(self.store.operations()[0]['kind'], 'sessions')
+        self.client.search.assert_not_awaited()
+
     async def test_existing_record_does_not_require_steam_lifetime(self):
         app = await self.steam_unmapped(existing=True)
         before = seconds(self.client.remote)

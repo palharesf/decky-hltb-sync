@@ -197,8 +197,13 @@ class Service:
             elif records:
                 return {'state': 'ambiguous', 'catalog': catalog[:10]}
             else:
-                if app['steam'] and (not app['minutes'] or app['minutes'] * 60 < sum(int(s['elapsed']) for s in sessions)):
+                if app['steam'] and not app['minutes']:
                     raise ValueError('Steam lifetime is not ready; saved hours were not sent')
+                saved_seconds = sum(int(s['elapsed']) for s in sessions)
+                if app['steam'] and app['minutes'] * 60 < saved_seconds:
+                    await self.prepare_create(app, identity['gameId'], identity['title'], platform,
+                                              include_sessions=True)
+                    return {'state': 'attention'}
                 operation = await self.prepare_create(app, identity['gameId'], identity['title'], platform,
                                                       include_sessions=True, steam_minutes=app['minutes'] if app['steam'] else None)
                 verified = await self.send(operation['id'], True, True)

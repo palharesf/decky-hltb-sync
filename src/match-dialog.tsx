@@ -83,6 +83,7 @@ function UpdateDialog({operation, read, command, finish, autoStart = false}: {
     <DialogBody style={{display: 'flex', flexDirection: 'column', gap: 12}}>
       <div style={{fontSize: 22, fontWeight: 600}}>{operation.title} · {operation.platform}</div>
       <div>HLTB: {duration(operation.before)} → {duration(operation.after)}</div>
+      {operation.kind === 'create' && <div>New Playing record · {operation.platform}</div>}
       {operation.kind === 'history_import' && <div>One-time import. Saved sessions are included in this total.</div>}
       {state.phase === 'prepared' && <div>Confirm sends this total. Future sessions sync automatically.</div>}
       {state.message && <div role="status">{state.message}</div>}
@@ -111,8 +112,30 @@ function MatchDialog({ match, read, command, finish }: Props) {
   const [totalMinutes, setTotalMinutes] = useState(String(currentApp(match.app.id)?.minutes ?? ''));
   const mounted = useRef(true);
   const pending = useRef(false);
+  const refreshRecords = async () => {
+    if (pending.current) return;
+    pending.current = true; setBusy(true); setError('');
+    try {
+      const refreshed = await command('library', {});
+      if (!refreshed.ok) throw Error();
+      const result = await read();
+      if (!mounted.current) return;
+      if (!result.ok) throw Error();
+      const latest = result.data.matches.find(m => m.app.id === match.app.id);
+      setEntries(result.data.library);
+      setSelected(previous => result.data.library.some(e => e.submissionId === previous)
+        ? previous : latest?.recommended ?? undefined);
+      if (latest?.recommended) setChoosing(false);
+    } catch {
+      if (mounted.current) setError('Could not refresh HLTB records. Your time is saved.');
+    } finally {
+      pending.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
   useEffect(() => {
-    void read().then(result => {
+    if (!match.recommended) void refreshRecords();
+    else void read().then(result => {
       if (!mounted.current || !result.ok) return;
       const ids = new Set(match.candidates.map(e => e.submissionId));
       setEntries([...match.candidates, ...result.data.library.filter(e => !ids.has(e.submissionId))]);
@@ -186,7 +209,7 @@ function MatchDialog({ match, read, command, finish }: Props) {
           rgOptions={entries.filter(e => e.title.toLowerCase().includes(search.toLowerCase())).slice(0,20)
             .map(e => ({data: e.submissionId, label: `${e.title} · ${e.platform}`}))}
           onChange={o => setSelected(o.data)} />}
-        {!entries.length && <div>No account records available. Use HLTB Sync to connect or search.</div>}
+        {!entries.length && <div>{busy ? 'Checking HLTB records…' : 'No account records available.'}</div>}
         <ToggleField label="Import past hours once" checked={importHistory} disabled={busy}
           description="This total includes saved sessions. Future sessions add normally."
           onChange={setImportHistory} />
@@ -201,7 +224,9 @@ function MatchDialog({ match, read, command, finish }: Props) {
     <ActionRow>
       {linked ? <DialogButton disabled={busy} onClick={() => void retryPreview()}>Sync saved update</DialogButton> : <>
         <DialogButton disabled={busy || !candidate || (importHistory && !/^[1-9]\d*$/.test(totalMinutes))} onClick={() => void confirm()}>{busy ? 'Checking…' : 'Confirm and sync'}</DialogButton>
-        <DialogButton disabled={busy} onClick={() => setChoosing(true)}>Choose another</DialogButton>
+        {choosing
+          ? <DialogButton disabled={busy} onClick={() => void refreshRecords()}>Refresh records</DialogButton>
+          : <DialogButton disabled={busy} onClick={() => setChoosing(true)}>Choose another</DialogButton>}
       </>}
       <DialogButton disabled={busy} onClick={later}>Later</DialogButton>
     </ActionRow>
